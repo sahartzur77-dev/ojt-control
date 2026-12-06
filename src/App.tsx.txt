@@ -1,13 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import {
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  updatePassword,
+  sendPasswordResetEmail,
+} from 'firebase/auth';
 import {
   Users, CheckCircle2, Clock, Award, Plus, Trash2, X,
   LogOut, Shield, UserCheck, BarChart3, ListChecks, AlertCircle,
   KeyRound, FileText, CheckSquare, Search,
   UserPlus, RefreshCw, Target,
   Sparkles, TrendingUp, Activity, ShieldCheck, ArrowLeft, Cloud,
-  FileSpreadsheet, Download
+  FileSpreadsheet, Download, Mail
 } from 'lucide-react';
 
 // --- חיבור ל-Firebase שלך (ojt-control) ---
@@ -20,8 +29,14 @@ const firebaseConfig = {
   appId: '1:652963082398:web:1b22cb8cb0693f06f6cb8f',
 };
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().find((a) => a.name === '[DEFAULT]') || initializeApp(firebaseConfig);
+const secondaryApp =
+  getApps().find((a) => a.name === 'SecondaryAdminApp') ||
+  initializeApp(firebaseConfig, 'SecondaryAdminApp');
+
 const db = getFirestore(app);
+const auth = getAuth(app);
+const secondaryAuth = getAuth(secondaryApp);
 const STATE_DOC_REF = doc(db, 'ojt_system', 'main_state');
 
 // --- נתוני ברירת מחדל להפעלה ראשונה ---
@@ -30,24 +45,8 @@ const INITIAL_USERS = [
     id: 'u1',
     firstName: 'סהר',
     lastName: 'צור',
-    password: 'admin',
+    email: 'sahartzur77@gmail.com',
     role: 'admin',
-    mustChangePassword: false,
-  },
-  {
-    id: 'u2',
-    firstName: 'דניאל',
-    lastName: 'לוי',
-    password: '123',
-    role: 'mentor',
-    mustChangePassword: false,
-  },
-  {
-    id: 'u3',
-    firstName: 'מיכל',
-    lastName: 'כהן',
-    password: '123',
-    role: 'mentor',
     mustChangePassword: false,
   },
 ];
@@ -58,28 +57,8 @@ const INITIAL_TRAINEES = [
     firstName: 'עומר',
     lastName: 'אברהם',
     roleTitle: 'טכנאי ייצור ובדיקות',
-    mentorId: 'u2',
+    mentorId: 'u1',
     startDate: '2026-11-10',
-    targetDays: 30,
-    status: 'active',
-  },
-  {
-    id: 't2',
-    firstName: 'נועה',
-    lastName: 'ברק',
-    roleTitle: 'מבקרת איכות',
-    mentorId: 'u2',
-    startDate: '2026-11-18',
-    targetDays: 30,
-    status: 'active',
-  },
-  {
-    id: 't3',
-    firstName: 'איתי',
-    lastName: 'גולן',
-    roleTitle: 'טכנאי הרכבות',
-    mentorId: 'u3',
-    startDate: '2026-11-01',
     targetDays: 30,
     status: 'active',
   },
@@ -171,84 +150,69 @@ const INITIAL_TEMPLATE = [
   },
 ];
 
-const INITIAL_PROGRESS: Record<string, any> = {
-  t1: {
-    'item-1': { checked: true, note: '', answer: '', updatedAt: '2026-11-11' },
-    'item-2': {
-      checked: true,
-      note: 'נופקו משקפיים ונעליים במידה 43',
-      answer: '',
-      updatedAt: '2026-11-11',
-    },
-    'item-3': { checked: true, note: '', answer: '', updatedAt: '2026-11-12' },
-    'item-4': { checked: true, note: '', answer: '', updatedAt: '2026-11-14' },
-    'item-5': {
-      checked: false,
-      note: '',
-      answer:
-        'קליבר דיגיטלי ומד מומנט - בדיקת מדבקת תוקף כיול ירוקה לפני תחילת משמרת.',
-      updatedAt: '2026-11-15',
-    },
-    'item-6': { checked: true, note: '', answer: '', updatedAt: '2026-11-18' },
-  },
-  t2: {
-    'item-1': { checked: true, note: '', answer: '', updatedAt: '2026-11-19' },
-    'item-2': {
-      checked: false,
-      note: 'ממתין לאספקת נעלי בטיחות מהמחסן',
-      answer: '',
-      updatedAt: '2026-11-19',
-    },
-  },
-  t3: {
-    'item-1': { checked: true, note: '', answer: '', updatedAt: '2026-11-02' },
-    'item-2': {
-      checked: true,
-      note: 'בוצע במלואו',
-      answer: '',
-      updatedAt: '2026-11-02',
-    },
-    'item-3': { checked: true, note: '', answer: '', updatedAt: '2026-11-03' },
-    'item-4': { checked: true, note: '', answer: '', updatedAt: '2026-11-04' },
-    'item-5': {
-      checked: false,
-      note: '',
-      answer: 'רב-מודד דיגיטלי וספק כוח מכויל.',
-      updatedAt: '2026-11-05',
-    },
-    'item-6': { checked: true, note: '', answer: '', updatedAt: '2026-11-08' },
-    'item-7': {
-      checked: true,
-      note: 'תורגל זיהוי קוטביות ומחברים',
-      answer: '',
-      updatedAt: '2026-11-10',
-    },
-    'item-8': {
-      checked: true,
-      note: 'עבר 3 מחזורים ללא הערות',
-      answer: '',
-      updatedAt: '2026-11-14',
-    },
-  },
-};
+const INITIAL_PROGRESS: Record<string, any> = {};
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<any>(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
+
   const [users, setUsers] = useState<any[]>(INITIAL_USERS);
   const [trainees, setTrainees] = useState<any[]>(INITIAL_TRAINEES);
   const [template, setTemplate] = useState<any[]>(INITIAL_TEMPLATE);
-  const [progress, setProgress] =
-    useState<Record<string, any>>(INITIAL_PROGRESS);
-  const [isLoadingCloud, setIsLoadingCloud] = useState(true);
+  const [progress, setProgress] = useState<Record<string, any>>(INITIAL_PROGRESS);
+  const [isLoadingCloud, setIsLoadingCloud] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
 
-  // סנכרון בזמן אמת מול Firebase Firestore
+  // האזנה למצב האימות מול Firebase Authentication
   useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      setAuthUser(firebaseUser);
+      setIsCheckingAuth(false);
+    });
+    return () => unsubAuth();
+  }, []);
+
+  // סנכרון בזמן אמת מול Firebase Firestore (מופעל רק לאחר התחברות מאומתת)
+  useEffect(() => {
+    if (!authUser) {
+      setIsLoadingCloud(false);
+      return;
+    }
+
+    setIsLoadingCloud(true);
     const unsubscribe = onSnapshot(
       STATE_DOC_REF,
       async (snapshot) => {
         if (snapshot.exists()) {
           const data = snapshot.data();
-          if (data.users) setUsers(data.users);
+          let loadedUsers = data.users || INITIAL_USERS;
+
+          // שיוך אוטומטי של המייל sahartzur77@gmail.com למשתמש המנהל סהר צור במידה וחסר מייל
+          const hasAdminEmail = loadedUsers.some(
+            (u: any) =>
+              u.email &&
+              u.email.toLowerCase() === 'sahartzur77@gmail.com'
+          );
+          if (!hasAdminEmail) {
+            const adminIdx = loadedUsers.findIndex(
+              (u: any) => u.role === 'admin'
+            );
+            if (adminIdx !== -1) {
+              loadedUsers = loadedUsers.map((u: any, idx: number) =>
+                idx === adminIdx
+                  ? { ...u, email: 'sahartzur77@gmail.com', mustChangePassword: false }
+                  : u
+              );
+              await setDoc(STATE_DOC_REF, {
+                users: loadedUsers,
+                trainees: data.trainees || INITIAL_TRAINEES,
+                template: data.template || INITIAL_TEMPLATE,
+                progress: data.progress || INITIAL_PROGRESS,
+              });
+            }
+          }
+
+          setUsers(loadedUsers);
           if (data.trainees) setTrainees(data.trainees);
           if (data.template) setTemplate(data.template);
           if (data.progress) setProgress(data.progress);
@@ -272,7 +236,7 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, []);
+  }, [authUser]);
 
   // פונקציית עזר לשמירת כל שינוי ישירות לענן
   const syncToCloud = async (newState: {
@@ -301,17 +265,38 @@ export default function App() {
     }
   };
 
+  // זיהוי פרופיל המשתמש המחובר לפי כתובת המייל המאומתת
+  const currentUser = useMemo(() => {
+    if (!authUser || !authUser.email) return null;
+    const emailLower = authUser.email.toLowerCase();
+    const matched = users.find(
+      (u) => u.email && u.email.toLowerCase() === emailLower
+    );
+    if (matched) return matched;
+    if (emailLower === 'sahartzur77@gmail.com') {
+      return {
+        id: 'u1',
+        firstName: 'סהר',
+        lastName: 'צור',
+        email: 'sahartzur77@gmail.com',
+        role: 'admin',
+        mustChangePassword: false,
+      };
+    }
+    return null;
+  }, [authUser, users]);
+
   // --- ניהול התחברות ---
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [loginFirstName, setLoginFirstName] = useState('');
-  const [loginLastName, setLoginLastName] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // --- שינוי סיסמה ראשונית ---
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwChangeError, setPwChangeError] = useState('');
+  const [isUpdatingPw, setIsUpdatingPw] = useState(false);
 
   // --- ניווט בלשוניות ---
   const [adminTab, setAdminTab] = useState('dashboard');
@@ -319,6 +304,15 @@ export default function App() {
 
   // --- בחירת נחנך (חונך) ---
   const [selectedTraineeId, setSelectedTraineeId] = useState('');
+
+  useEffect(() => {
+    if (currentUser && currentUser.role === 'mentor') {
+      const myTrainees = trainees.filter((t) => t.mentorId === currentUser.id);
+      if (myTrainees.length > 0 && !myTrainees.some((t) => t.id === selectedTraineeId)) {
+        setSelectedTraineeId(myTrainees[0].id);
+      }
+    }
+  }, [currentUser, trainees, selectedTraineeId]);
 
   // --- סינון וחיפוש (מנהל) ---
   const [filterMentor, setFilterMentor] = useState('all');
@@ -329,8 +323,15 @@ export default function App() {
   const [newUserForm, setNewUserForm] = useState({
     firstName: '',
     lastName: '',
+    email: '',
     role: 'mentor',
   });
+  const [userActionStatus, setUserActionStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [isCreatingUser, setIsCreatingUser] = useState(false);
+
   const [newTraineeForm, setNewTraineeForm] = useState({
     firstName: '',
     lastName: '',
@@ -422,36 +423,44 @@ export default function App() {
     };
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
-    const found = users.find(
-      (u) =>
-        u.firstName.trim() === loginFirstName.trim() &&
-        u.lastName.trim() === loginLastName.trim() &&
-        u.password === loginPassword
-    );
-    if (!found) {
-      setLoginError('שם פרטי, שם משפחה או סיסמה שגויים. אנא נסה שנית.');
-      return;
-    }
-    setCurrentUser(found);
-    if (found.role === 'mentor') {
-      const myTrainees = trainees.filter((t) => t.mentorId === found.id);
-      if (myTrainees.length > 0) setSelectedTraineeId(myTrainees[0].id);
+    setIsLoggingIn(true);
+    try {
+      await signInWithEmailAndPassword(
+        auth,
+        loginEmail.trim(),
+        loginPassword
+      );
+    } catch (err: any) {
+      console.error('Login error:', err);
+      if (
+        err.code === 'auth/invalid-credential' ||
+        err.code === 'auth/user-not-found' ||
+        err.code === 'auth/wrong-password'
+      ) {
+        setLoginError('כתובת המייל או הסיסמה שגויים. אנא נסה שנית.');
+      } else if (err.code === 'auth/too-many-requests') {
+        setLoginError('בוצעו יותר מדי ניסיונות התחברות. המתן מספר דקות ונסה שוב.');
+      } else {
+        setLoginError('שגיאה בהתחברות למערכת. ודא שפרטי הגישה תקינים.');
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
-  const handleChangeFirstPassword = (e: React.FormEvent) => {
+  const handleChangeFirstPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwChangeError('');
-    if (newPassword.length < 4) {
-      setPwChangeError('הסיסמה החדשה חייבת להכיל לפחות 4 תווים.');
+    if (newPassword.length < 6) {
+      setPwChangeError('הסיסמה החדשה חייבת להכיל לפחות 6 תווים.');
       return;
     }
-    if (newPassword === '1234') {
+    if (newPassword === '123456') {
       setPwChangeError(
-        'לא ניתן לבחור בסיסמה הראשונית 1234. אנא בחר סיסמה אישית חדשה.'
+        'לא ניתן לבחור בסיסמה הראשונית 123456. אנא בחר סיסמה אישית חדשה.'
       );
       return;
     }
@@ -459,52 +468,138 @@ export default function App() {
       setPwChangeError('הסיסמאות אינן תואמות.');
       return;
     }
-    const updatedUser = {
-      ...currentUser,
-      password: newPassword,
-      mustChangePassword: false,
-    };
-    const updatedUsers = users.map((u) =>
-      u.id === currentUser.id ? updatedUser : u
-    );
-    syncToCloud({ users: updatedUsers });
-    setCurrentUser(updatedUser);
-    setNewPassword('');
-    setConfirmPassword('');
+    if (!auth.currentUser || !currentUser) return;
+
+    setIsUpdatingPw(true);
+    try {
+      await updatePassword(auth.currentUser, newPassword);
+      const updatedUsers = users.map((u) =>
+        u.id === currentUser.id ? { ...u, mustChangePassword: false } : u
+      );
+      await syncToCloud({ users: updatedUsers });
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err: any) {
+      console.error('Update password error:', err);
+      if (err.code === 'auth/requires-recent-login') {
+        setPwChangeError('פג תוקף החיבור. אנא התנתק והתחבר מחדש כדי לעדכן סיסמה.');
+      } else {
+        setPwChangeError('אירעה שגיאה בעדכון הסיסמה. נסה שנית.');
+      }
+    } finally {
+      setIsUpdatingPw(false);
+    }
   };
 
-  const handleLogout = () => {
-    setCurrentUser(null);
-    setLoginFirstName('');
-    setLoginLastName('');
+  const handleLogout = async () => {
+    await signOut(auth);
+    setLoginEmail('');
     setLoginPassword('');
     setLoginError('');
   };
 
-  const handleAddUser = (e: React.FormEvent) => {
+  const handleAddUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUserForm.firstName.trim() || !newUserForm.lastName.trim()) return;
-    const newUser = {
-      id: 'u-' + Date.now(),
-      firstName: newUserForm.firstName.trim(),
-      lastName: newUserForm.lastName.trim(),
-      password: '1234',
-      role: newUserForm.role,
-      mustChangePassword: true,
-    };
-    syncToCloud({ users: [...users, newUser] });
-    setNewUserForm({ firstName: '', lastName: '', role: 'mentor' });
+    setUserActionStatus(null);
+    const firstName = newUserForm.firstName.trim();
+    const lastName = newUserForm.lastName.trim();
+    const email = newUserForm.email.trim().toLowerCase();
+
+    if (!firstName || !lastName || !email) return;
+
+    if (users.some((u) => u.email && u.email.toLowerCase() === email)) {
+      setUserActionStatus({
+        type: 'error',
+        message: 'כתובת מייל זו כבר רשומה במערכת.',
+      });
+      return;
+    }
+
+    setIsCreatingUser(true);
+    try {
+      // יצירת החשבון ב-Firebase Authentication דרך מופע משני כדי לשמור על חיבור המנהל
+      const cred = await createUserWithEmailAndPassword(
+        secondaryAuth,
+        email,
+        '123456'
+      );
+      await signOut(secondaryAuth);
+
+      const newUser = {
+        id: 'u-' + Date.now(),
+        uid: cred.user.uid,
+        firstName,
+        lastName,
+        email,
+        role: newUserForm.role,
+        mustChangePassword: true,
+      };
+      await syncToCloud({ users: [...users, newUser] });
+      setNewUserForm({ firstName: '', lastName: '', email: '', role: 'mentor' });
+      setUserActionStatus({
+        type: 'success',
+        message: `המשתמש ${firstName} ${lastName} נוצר בהצלחה! סיסמה ראשונית: 123456`,
+      });
+    } catch (err: any) {
+      console.error('Create user error:', err);
+      if (err.code === 'auth/email-already-in-use') {
+        // אם המייל כבר קיים ב-Auth, נוסיף אותו לרשימת המשתמשים באפליקציה
+        const newUser = {
+          id: 'u-' + Date.now(),
+          firstName,
+          lastName,
+          email,
+          role: newUserForm.role,
+          mustChangePassword: false,
+        };
+        await syncToCloud({ users: [...users, newUser] });
+        setNewUserForm({ firstName: '', lastName: '', email: '', role: 'mentor' });
+        setUserActionStatus({
+          type: 'success',
+          message: `המשתמש ${firstName} ${lastName} קושר לחשבון הקיים ב-Firebase.`,
+        });
+      } else if (err.code === 'auth/invalid-email') {
+        setUserActionStatus({
+          type: 'error',
+          message: 'כתובת המייל שהוזנה אינה תקינה.',
+        });
+      } else {
+        setUserActionStatus({
+          type: 'error',
+          message: 'שגיאה ביצירת המשתמש ב-Firebase. ודא שהמייל תקין.',
+        });
+      }
+    } finally {
+      setIsCreatingUser(false);
+    }
   };
 
-  const handleResetPassword = (userId: string) => {
-    const updatedUsers = users.map((u) =>
-      u.id === userId ? { ...u, password: '1234', mustChangePassword: true } : u
-    );
-    syncToCloud({ users: updatedUsers });
+  const handleSendPasswordReset = async (user: any) => {
+    setUserActionStatus(null);
+    if (!user.email) {
+      setUserActionStatus({
+        type: 'error',
+        message: 'למשתמש זה לא מוגדרת כתובת מייל.',
+      });
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, user.email);
+      setUserActionStatus({
+        type: 'success',
+        message: `קישור לאיפוס סיסמה נשלח לכתובת ${user.email}`,
+      });
+    } catch (err) {
+      console.error('Reset email error:', err);
+      setUserActionStatus({
+        type: 'error',
+        message: 'שגיאה בשליחת מייל איפוס סיסמה.',
+      });
+    }
   };
 
   const handleDeleteUser = (userId: string) => {
-    if (userId === currentUser.id) return;
+    if (currentUser && userId === currentUser.id) return;
     syncToCloud({ users: users.filter((u) => u.id !== userId) });
   };
 
@@ -712,7 +807,7 @@ export default function App() {
     syncToCloud({ progress: updatedProgress });
   };
 
-  if (isLoadingCloud) {
+  if (isCheckingAuth || (authUser && isLoadingCloud)) {
     return (
       <div
         dir="rtl"
@@ -720,13 +815,13 @@ export default function App() {
       >
         <div className="w-12 h-12 border-4 border-cyan-400 border-t-transparent rounded-full animate-spin"></div>
         <p className="text-lg font-bold">
-          מתחבר לענן Firebase וטוען נתוני חניכה...
+          מאמת הרשאות מול Firebase וטוען נתוני חניכה...
         </p>
       </div>
     );
   }
 
-  if (!currentUser) {
+  if (!authUser) {
     return (
       <div
         dir="rtl"
@@ -750,7 +845,7 @@ export default function App() {
             <div className="relative z-10">
               <div className="inline-flex items-center gap-2 bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 px-3.5 py-1.5 rounded-full text-xs font-bold tracking-wide mb-5">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>פלטפורמת OJT חכמה • מחוברת לענן בזמן אמת</span>
+                <span>פלטפורמת OJT חכמה • גישה מאובטחת למורשים בלבד</span>
               </div>
 
               <h1 className="text-3xl sm:text-4xl font-black leading-tight tracking-tight text-white">
@@ -773,7 +868,7 @@ export default function App() {
                     <span>זרימת תהליך ההסמכה והבקרה</span>
                   </span>
                   <span className="text-[11px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2.5 py-0.5 rounded-full font-semibold">
-                    סנכרון חי לענן
+                    הצפנה ואימות ענן
                   </span>
                 </div>
 
@@ -835,7 +930,7 @@ export default function App() {
             <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800 text-xs text-slate-400">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>בקרת הרשאות מנוהלת לפי תפקיד</span>
+                <span>אימות משתמשים מאובטח ברמת שרת</span>
               </div>
               <div className="flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-cyan-400" />
@@ -850,39 +945,28 @@ export default function App() {
                 <Award className="w-6 h-6" />
               </div>
               <h2 className="text-2xl font-extrabold text-slate-900">
-                כניסה למערכת
+                כניסה מאובטחת למערכת
               </h2>
               <p className="text-slate-500 text-sm mt-1">
-                הזן את פרטי המשתמש שהוגדרו עבורך על ידי המנהל
+                הזן את כתובת המייל והסיסמה שהוגדרו עבורך על ידי המנהל
               </p>
             </div>
 
             <form onSubmit={handleLogin} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    שם פרטי
-                  </label>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  כתובת אימייל
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute right-3.5 top-3" />
                   <input
-                    type="text"
+                    type="email"
                     required
-                    value={loginFirstName}
-                    onChange={(e) => setLoginFirstName(e.target.value)}
-                    placeholder="הזן שם פרטי"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm transition"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    שם משפחה
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={loginLastName}
-                    onChange={(e) => setLoginLastName(e.target.value)}
-                    placeholder="הזן שם משפחה"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm transition"
+                    dir="ltr"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    placeholder="name@company.com"
+                    className="w-full pr-10 pl-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm text-left transition"
                   />
                 </div>
               </div>
@@ -900,7 +984,7 @@ export default function App() {
                   className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none text-sm transition"
                 />
                 <p className="text-[11px] text-slate-400 mt-1.5">
-                  בכניסה ראשונה יש להזין את הסיסמה הראשונית 1234
+                  בכניסה ראשונה יש להזין את הסיסמה הראשונית 123456
                 </p>
               </div>
 
@@ -913,13 +997,41 @@ export default function App() {
 
               <button
                 type="submit"
-                className="w-full bg-gradient-to-l from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white font-bold py-3 rounded-xl transition shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 text-sm cursor-pointer"
+                disabled={isLoggingIn}
+                className="w-full bg-gradient-to-l from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl transition shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 text-sm cursor-pointer"
               >
-                <span>התחברות למערכת</span>
+                <span>{isLoggingIn ? 'מאמת פרטים...' : 'התחברות למערכת'}</span>
                 <ArrowLeft className="w-4 h-4" />
               </button>
             </form>
           </div>
+        </div>
+      </div>
+    );
+  }
+
+  // במקרה שמשתמש קיים ב-Firebase Auth אך הוסר מרשימת המורשים באפליקציה
+  if (!currentUser) {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-slate-950 flex items-center justify-center p-4 font-sans"
+      >
+        <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl border border-slate-200 p-8 text-center space-y-4">
+          <div className="w-12 h-12 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto">
+            <Shield className="w-6 h-6" />
+          </div>
+          <h2 className="text-xl font-bold text-slate-900">אין הרשאת גישה פעילה</h2>
+          <p className="text-sm text-slate-600">
+            החשבון <strong>{authUser.email}</strong> אינו משויך למשתמש פעיל במערכת.
+            פנה למנהל המערכת להסדרת ההרשאה.
+          </p>
+          <button
+            onClick={handleLogout}
+            className="w-full bg-slate-900 text-white font-semibold py-2.5 rounded-xl hover:bg-slate-800 transition cursor-pointer"
+          >
+            חזרה למסך הכניסה
+          </button>
         </div>
       </div>
     );
@@ -943,8 +1055,8 @@ export default function App() {
             <strong>
               {currentUser.firstName} {currentUser.lastName}
             </strong>
-            , זוהי כניסתך הראשונה (או לאחר איפוס סיסמה). אנא הגדר סיסמה אישית
-            חדשה להמשך.
+            , זוהי כניסתך הראשונה. אנא הגדר סיסמה אישית חדשה (לפחות 6 תווים)
+            להמשך.
           </p>
 
           <form onSubmit={handleChangeFirstPassword} className="space-y-4 mt-6">
@@ -957,7 +1069,7 @@ export default function App() {
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="הזן סיסמה חדשה (לפחות 4 תווים)"
+                placeholder="הזן סיסמה חדשה (לפחות 6 תווים)"
                 className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
               />
             </div>
@@ -984,9 +1096,10 @@ export default function App() {
 
             <button
               type="submit"
-              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 rounded-xl transition cursor-pointer"
+              disabled={isUpdatingPw}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold py-2.5 rounded-xl transition cursor-pointer"
             >
-              שמור סיסמה והיכנס למערכת
+              {isUpdatingPw ? 'שומר סיסמה...' : 'שמור סיסמה והיכנס למערכת'}
             </button>
           </form>
         </div>
@@ -1017,7 +1130,7 @@ export default function App() {
                 </span>
                 <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full">
                   <Cloud className="w-3 h-3" />{' '}
-                  {cloudSynced ? 'מסונכרן לענן' : 'שומר...'}
+                  {cloudSynced ? 'מאומת ומסונכרן' : 'שומר...'}
                 </span>
               </div>
             </div>
@@ -1137,7 +1250,9 @@ export default function App() {
                 newUserForm={newUserForm}
                 setNewUserForm={setNewUserForm}
                 handleAddUser={handleAddUser}
-                handleResetPassword={handleResetPassword}
+                isCreatingUser={isCreatingUser}
+                userActionStatus={userActionStatus}
+                handleSendPasswordReset={handleSendPasswordReset}
                 handleDeleteUser={handleDeleteUser}
                 newTraineeForm={newTraineeForm}
                 setNewTraineeForm={setNewTraineeForm}
@@ -2246,7 +2361,9 @@ function AdminUsersManager({
   newUserForm,
   setNewUserForm,
   handleAddUser,
-  handleResetPassword,
+  isCreatingUser,
+  userActionStatus,
+  handleSendPasswordReset,
   handleDeleteUser,
   newTraineeForm,
   setNewTraineeForm,
@@ -2264,8 +2381,7 @@ function AdminUsersManager({
             ניהול הרשאות משתמשים (מנהלים וחונכים)
           </h3>
           <p className="text-xs text-slate-500">
-            משתמש חדש נוצר עם סיסמה ראשונית <strong>1234</strong> ונדרש להחליפה
-            בכניסה הראשונה.
+            משתמש חדש נוצר מיד במערכת האבטחה עם סיסמה ראשונית <strong>123456</strong> ונדרש להחליפה בכניסה הראשונה.
           </p>
         </div>
 
@@ -2273,7 +2389,7 @@ function AdminUsersManager({
           onSubmit={handleAddUser}
           className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <input
               type="text"
               required
@@ -2294,6 +2410,17 @@ function AdminUsersManager({
               }
               className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500"
             />
+            <input
+              type="email"
+              required
+              dir="ltr"
+              placeholder="כתובת אימייל (name@company.com)"
+              value={newUserForm.email}
+              onChange={(e) =>
+                setNewUserForm({ ...newUserForm, email: e.target.value })
+              }
+              className="px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-left outline-none focus:ring-2 focus:ring-indigo-500"
+            />
             <select
               value={newUserForm.role}
               onChange={(e) =>
@@ -2307,18 +2434,36 @@ function AdminUsersManager({
           </div>
           <button
             type="submit"
-            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium py-2 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
+            disabled={isCreatingUser}
+            className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-medium py-2 rounded-lg transition flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <UserPlus className="w-4 h-4" />
-            <span>הוסף משתמש (סיסמה ראשונית: 1234)</span>
+            <span>
+              {isCreatingUser
+                ? 'יוצר חשבון מאובטח...'
+                : 'הוסף משתמש (סיסמה ראשונית: 123456)'}
+            </span>
           </button>
+
+          {userActionStatus && (
+            <div
+              className={`p-3 rounded-lg text-xs font-medium flex items-center gap-2 ${
+                userActionStatus.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-red-50 text-red-700 border border-red-200'
+              }`}
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{userActionStatus.message}</span>
+            </div>
+          )}
         </form>
 
         <div className="divide-y divide-slate-100">
           {users.map((u: any) => (
             <div
               key={u.id}
-              className="py-3 flex items-center justify-between gap-2"
+              className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div>
                 <div className="flex items-center gap-2">
@@ -2335,22 +2480,30 @@ function AdminUsersManager({
                     {u.role === 'admin' ? 'מנהל' : 'חונך'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {u.mustChangePassword
-                    ? 'ממתין להחלפת סיסמה ראשונית (1234)'
-                    : 'סיסמה אישית הוגדרה'}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {u.email ? (
+                    <span dir="ltr" className="font-mono text-slate-600">
+                      {u.email}
+                    </span>
+                  ) : (
+                    <span className="text-amber-600 font-medium">
+                      משתמש ישן ללא מייל — מומלץ למחוק ולהוסיף מחדש עם מייל
+                    </span>
+                  )}
                 </p>
               </div>
 
               <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => handleResetPassword(u.id)}
-                  title="אפס סיסמה ל-1234"
-                  className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>איפוס סיסמה</span>
-                </button>
+                {u.email && (
+                  <button
+                    onClick={() => handleSendPasswordReset(u)}
+                    title="שלח מייל לאיפוס סיסמה"
+                    className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-2.5 py-1.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>איפוס סיסמה במייל</span>
+                  </button>
+                )}
                 {u.id !== currentUser.id && (
                   <button
                     onClick={() => handleDeleteUser(u.id)}
@@ -2723,136 +2876,4 @@ function MentorChecklistView({
         {template.map((topic: any, tIdx: number) => (
           <div
             key={topic.id}
-            className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden"
-          >
-            <div className="bg-slate-900 text-white p-5">
-              <div className="flex items-center gap-2.5">
-                <span className="bg-indigo-500 text-white text-xs font-bold px-2.5 py-1 rounded-lg">
-                  נושא {tIdx + 1}
-                </span>
-                <h3 className="text-lg font-bold">{topic.title}</h3>
-              </div>
-              {topic.goal && (
-                <p className="text-slate-300 text-sm mt-2 flex items-center gap-1.5">
-                  <Target className="w-4 h-4 text-indigo-400 shrink-0" />
-                  <span>
-                    <strong>מטרת השלב:</strong> {topic.goal}
-                  </span>
-                </p>
-              )}
-            </div>
-
-            <div className="p-5 space-y-6">
-              {topic.subtopics.map((sub: any, sIdx: number) => (
-                <div key={sub.id} className="space-y-3">
-                  <h4 className="font-bold text-slate-800 text-base border-b border-slate-200 pb-2 flex items-center gap-2">
-                    <span className="text-indigo-600 font-mono text-sm bg-indigo-50 px-2 py-0.5 rounded">
-                      {tIdx + 1}.{sIdx + 1}
-                    </span>
-                    <span>{sub.title}</span>
-                  </h4>
-
-                  <div className="space-y-3">
-                    {sub.items.map((item: any, iIdx: number) => {
-                      const entry = progress[activeTrainee.id]?.[item.id] || {
-                        checked: false,
-                        note: '',
-                        answer: '',
-                      };
-                      const completed = isItemCompleted(activeTrainee.id, item);
-
-                      return (
-                        <div
-                          key={item.id}
-                          className={`p-4 rounded-xl border transition ${
-                            completed
-                              ? 'bg-emerald-50/40 border-emerald-200'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          {(item.type === 'checkbox' ||
-                            item.type === 'checkbox_note') && (
-                            <label className="flex items-start gap-3 cursor-pointer select-none">
-                              <input
-                                type="checkbox"
-                                checked={Boolean(entry.checked)}
-                                onChange={(e) =>
-                                  updateTraineeProgress(
-                                    activeTrainee.id,
-                                    item.id,
-                                    { checked: e.target.checked }
-                                  )
-                                }
-                                className="w-5 h-5 mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                              />
-                              <div className="flex-1">
-                                <span
-                                  className={`text-sm font-medium ${
-                                    entry.checked
-                                      ? 'text-slate-900'
-                                      : 'text-slate-700'
-                                  }`}
-                                >
-                                  <span className="font-mono text-xs text-slate-400 ml-2">
-                                    {tIdx + 1}.{sIdx + 1}.{iIdx + 1}
-                                  </span>
-                                  {item.text}
-                                </span>
-                              </div>
-                            </label>
-                          )}
-
-                          {item.type === 'checkbox_note' && (
-                            <div className="mt-3 mr-8">
-                              <input
-                                type="text"
-                                value={entry.note || ''}
-                                onChange={(e) =>
-                                  updateTraineeProgress(
-                                    activeTrainee.id,
-                                    item.id,
-                                    { note: e.target.value }
-                                  )
-                                }
-                                placeholder="הוסף הערה / התייחסות כתובה (חובה להשלמת הסעיף)..."
-                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-                            </div>
-                          )}
-
-                          {item.type === 'qa' && (
-                            <div className="space-y-2">
-                              <p className="text-sm font-medium text-slate-800">
-                                <span className="font-mono text-xs text-slate-400 ml-2">
-                                  {tIdx + 1}.{sIdx + 1}.{iIdx + 1}
-                                </span>
-                                {item.text}
-                              </p>
-                              <textarea
-                                rows={2}
-                                value={entry.answer || ''}
-                                onChange={(e) =>
-                                  updateTraineeProgress(
-                                    activeTrainee.id,
-                                    item.id,
-                                    { answer: e.target.value }
-                                  )
-                                }
-                                placeholder="הזן כאן את תשובת החונך / תיעוד הבדיקה..."
-                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+            className
